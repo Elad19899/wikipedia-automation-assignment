@@ -1,0 +1,27 @@
+# Build outputs
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# Test / report outputs
+TestResults/
+allure-results/
+allure-report/
+.allure-history/
+*.trx
+
+# Playwright
+playwright-report/
+.last-run.json
+test-results/
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Cache
+.qodo/
