@@ -4,6 +4,7 @@
 // references / edit-section / sup.reference / style / script nodes so the
 // returned plain text matches the scope a reader sees on the rendered page.
 
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using HtmlAgilityPack;
@@ -76,18 +77,47 @@ public sealed class MediaWikiApiClient : IWikipediaApiClient, IDisposable
 
     private async Task<T?> GetJsonWithRetryAsync<T>(string url, CancellationToken cancellationToken)
     {
-        const int maxAttempts = 3;
+        const int maxAttempts = 5;
         for (var attempt = 1; ; attempt++)
         {
-            try
+            using var response = await _http.GetAsync(url, cancellationToken);
+
+            if (response.IsSuccessStatusCode)
             {
-                return await _http.GetFromJsonAsync<T>(url, JsonOptions, cancellationToken);
+                return await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken);
             }
-            catch (HttpRequestException) when (attempt < maxAttempts)
+
+            var isTransient = response.StatusCode == HttpStatusCode.TooManyRequests
+                || (int)response.StatusCode >= 500;
+
+            if (!isTransient || attempt >= maxAttempts)
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(500 * attempt), cancellationToken);
+                response.EnsureSuccessStatusCode();
+            }
+
+            var wait = ComputeRetryDelay(response, attempt);
+            Console.WriteLine(
+                $"[API:MediaWiki] {(int)response.StatusCode} {response.StatusCode} — attempt {attempt}/{maxAttempts}, waiting {wait.TotalSeconds:0.0}s before retry");
+            await Task.Delay(wait, cancellationToken);
+        }
+    }
+
+    private static TimeSpan ComputeRetryDelay(HttpResponseMessage response, int attempt)
+    {
+        var retryAfter = response.Headers.RetryAfter;
+        if (retryAfter is not null)
+        {
+            if (retryAfter.Delta is { } delta && delta > TimeSpan.Zero)
+                return delta;
+            if (retryAfter.Date is { } date)
+            {
+                var until = date - DateTimeOffset.UtcNow;
+                if (until > TimeSpan.Zero) return until;
             }
         }
+
+        var seconds = Math.Min(30, Math.Pow(2, attempt));
+        return TimeSpan.FromSeconds(seconds);
     }
 
     private static string StripToPlainText(string html)
